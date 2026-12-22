@@ -36,8 +36,9 @@ namespace SuperBowling
             for (int i = 0; i < clacks.Length; i++) clacks[i] = PinKnock(random);
 
             gutter = Clip("Gutter", 0.6f, t => Mathf.Sin(t * 2f * Mathf.PI * (180f - 160f * t)) * Mathf.Exp(-t * 4f) * 0.7f);
-            strike = Arpeggio("Strike", new[] { 523f, 659f, 784f, 1047f, 784f, 1047f }, 0.11f);
-            spare = Arpeggio("Spare", new[] { 523f, 659f, 784f }, 0.13f);
+            // A full cheer for a strike, a shorter, thinner round of clapping for a spare.
+            strike = Applause("Strike", random, 2.4f, 420, 0.5f);
+            spare = Applause("Spare", random, 1.5f, 170, 0f);
 
             rollSource = Source();
             rollSource.clip = rumble;
@@ -130,15 +131,45 @@ namespace SuperBowling
             return clip;
         }
 
-        private static AudioClip Arpeggio(string name, float[] notes, float length)
+        /// <summary>Many hand claps scattered over a swell, with an optional roar of voices underneath.</summary>
+        private static AudioClip Applause(string name, System.Random random, float seconds, int claps, float roar)
         {
-            return Clip(name, notes.Length * length + 0.3f, t =>
+            float Between(float a, float b) => a + (float)random.NextDouble() * (b - a);
+
+            var data = new float[(int)(seconds * Rate)];
+            for (int c = 0; c < claps; c++)
             {
-                int i = Mathf.Min((int)(t / length), notes.Length - 1);
-                float local = t - i * length;
-                float wave = Mathf.Sin(t * 2f * Mathf.PI * notes[i]) + 0.3f * Mathf.Sin(t * 4f * Mathf.PI * notes[i]);
-                return wave * Mathf.Exp(-local * 6f) * 0.4f;
-            });
+                // Most claps come early, then they thin out.
+                float at = Mathf.Pow(Between(0f, 1f), 1.5f) * (seconds - 0.05f);
+                float strength = Between(0.1f, 0.32f) * Mathf.Min(1f, 0.3f + at * 6f) * (1f - at / seconds);
+                float sharp = Between(0.2f, 0.6f);
+                float low = 0f, lower = 0f;
+                int start = (int)(at * Rate);
+                for (int i = 0; i < Rate / 40 && start + i < data.Length; i++)
+                {
+                    float noise = Between(-1f, 1f);
+                    low += (noise - low) * sharp;
+                    lower += (noise - lower) * 0.1f;
+                    data[start + i] += (low - lower) * strength * Mathf.Exp(-i * 260f / Rate) * 2f;
+                }
+            }
+
+            // The roar is noise kept to the range of voices.
+            float voice = 0f, floor = 0f;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = i / (float)Rate;
+                float noise = Between(-1f, 1f);
+                voice += (noise - voice) * 0.11f;
+                floor += (noise - floor) * 0.035f;
+                float swell = Mathf.Min(1f, t / 0.25f) * Mathf.Clamp01(1f - t / seconds);
+                float waver = 1f + 0.25f * Mathf.Sin(t * 23f) * Mathf.Sin(t * 7f);
+                data[i] = Mathf.Clamp(data[i] + (voice - floor) * swell * waver * roar * 1.6f, -1f, 1f);
+            }
+
+            var clip = AudioClip.Create(name, data.Length, 1, Rate, false);
+            clip.SetData(data, 0);
+            return clip;
         }
 
         private static AudioClip Clip(string name, float seconds, System.Func<float, float> sample)
